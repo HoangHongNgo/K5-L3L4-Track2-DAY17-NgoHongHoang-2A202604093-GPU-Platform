@@ -32,17 +32,28 @@ MEAN, STD = (0.491, 0.482, 0.447), (0.247, 0.243, 0.262)
 
 
 class ParcelImages(torch.utils.data.Dataset):
+    """Returns raw uint8 HWC images; resize + normalise happen on the GPU (see preprocess)."""
+
     def __init__(self, split: str):
         d = np.load(DATA / "cifar10k.npz")
-        self.x, self.y = d[f"x_{split}"], d[f"y_{split}"]
-        self.tf = T.Compose([T.ToTensor(), T.Normalize(MEAN, STD)])
+        self.x, self.y = torch.from_numpy(d[f"x_{split}"]), torch.from_numpy(d[f"y_{split}"]).long()
 
     def __len__(self):
         return len(self.y)
 
     def __getitem__(self, i):
-        img = Image.fromarray(self.x[i]).resize((IMAGE_SIZE, IMAGE_SIZE), Image.BILINEAR)
-        return self.tf(img), int(self.y[i])
+        return self.x[i], self.y[i]
+
+
+_MEAN = torch.tensor(MEAN).view(1, 3, 1, 1)
+_STD = torch.tensor(STD).view(1, 3, 1, 1)
+
+
+def preprocess(x):
+    """uint8 NHWC (on device) -> normalised float NCHW at IMAGE_SIZE."""
+    x = x.permute(0, 3, 1, 2).contiguous().float().div_(255)
+    x = F.interpolate(x, size=(IMAGE_SIZE, IMAGE_SIZE), mode="bilinear", align_corners=False)
+    return (x - _MEAN.to(x.device)) / _STD.to(x.device)
 
 
 def build_model() -> torch.nn.Module:
@@ -53,14 +64,29 @@ def make_optimizer(model):
     return torch.optim.SGD(model.parameters(), lr=0.05, momentum=0.9, weight_decay=5e-4)
 
 
+class BatchLoader:
+    """Slices whole batches straight out of the uint8 tensor: no per-sample Python, no collate."""
+
+    def __init__(self, dataset, batch_size, shuffle):
+        self.dataset, self.batch_size, self.shuffle = dataset, batch_size, shuffle
+
+    def __len__(self):
+        return (len(self.dataset) + self.batch_size - 1) // self.batch_size
+
+    def __iter__(self):
+        ds, n = self.dataset, len(self.dataset)
+        order = torch.randperm(n) if self.shuffle else torch.arange(n)
+        for i in range(0, n, self.batch_size):
+            idx = order[i:i + self.batch_size]
+            yield ds.x[idx], ds.y[idx]
+
+
 def train_loader():
-    return torch.utils.data.DataLoader(ParcelImages("train"), batch_size=BATCH_SIZE,
-                                       shuffle=True, num_workers=NUM_WORKERS)
+    return BatchLoader(ParcelImages("train"), BATCH_SIZE, shuffle=True)
 
 
 def infer_loader():
-    return torch.utils.data.DataLoader(ParcelImages("test"), batch_size=INFER_BATCH,
-                                       shuffle=False, num_workers=NUM_WORKERS)
+    return BatchLoader(ParcelImages("test"), INFER_BATCH, shuffle=False)
 
 
 def train_one_epoch(model, opt, loader, device) -> list[float]:
@@ -68,7 +94,7 @@ def train_one_epoch(model, opt, loader, device) -> list[float]:
     losses = []
     for step, (x, y) in enumerate(loader):
         x, y = x.to(device), y.to(device)
-        loss = F.cross_entropy(model(x), y)
+        loss = F.cross_entropy(model(preprocess(x)), y)
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -84,4 +110,4 @@ def prepare_for_inference(model, device):
 
 @torch.no_grad()
 def infer_step(model, x):
-    return model(x)
+    return model(preprocess(x))
