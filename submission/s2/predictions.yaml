@@ -1,0 +1,6 @@
+# Section 2 · written BEFORE `python run.py s2 matrix`.
+# Speed-up = sequential time / mode time, for the same n_workers.
+n_workers: 8
+w1_route_cost:   {threads: 0.95, processes: 3.0, async: 1.0, why: "Pure-Python loop holds the GIL, so threads and async (CPU inside a coroutine) cannot overlap and threads add switch overhead. Processes run on separate cores but each spawn pays interpreter start + re-import and only 16 tasks of ~0.2 s, so I expect well below 8x."}
+w2_checksum:     {threads: 4.0, processes: 3.5, async: 1.0, why: "hashlib releases the GIL while hashing large buffers, so threads scale until memory bandwidth limits them (~4x). Processes pay spawn cost and pickling for little extra gain. Async runs the hash inline in the event loop so it is sequential."}
+w3_remote_call:  {threads: 7.0, processes: 3.5, async: 7.0, why: "96 calls that each wait 60 ms on a socket: the GIL is released while waiting, so 8 threads or an 8-way semaphore on the event loop give close to 8x. Processes also overlap the waits but pay several hundred ms of spawn per worker on a ~6 s job."}
