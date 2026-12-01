@@ -1,0 +1,82 @@
+app:
+  name: LogiX-VN parcel image classifier (national sorting network)
+  one_line: Camera crops at sorting stations are classified by the ResNet-18 from Section 1 so each parcel is routed to the right chute.
+load:
+  peak_rps: 8000
+  peak_to_avg: 4
+  slo_p95_ms: 200
+  assumption_why: 'Assumption, not measured: today one station sends ~20 img/s. 100x users = 400 stations worth of ~20 img/s = 8,000 img/s at the evening sort peak; the day average is peak/4 = 2,000 img/s because sorting runs in waves. 200 ms p95 is the time for a parcel to pass between camera and diverter. If the real peak is 2x higher, the GPU tier needs 5 replicas instead of 3 (see DESIGN.md section 1).'
+tiers:
+- name: gateway
+  kind: Deployment
+  bound: io
+  load_share: 1.0
+  per_replica_rps: 1500
+  target_util: 0.6
+  replicas_peak: 9
+  replicas_min: 3
+  latency_s: 0.01
+  in_flight: 80
+  cold_start_s: 5
+  scale_signal: concurrency
+  gpu:
+    type: none
+    per_replica: 0
+    sharing: none
+- name: preprocess
+  kind: Deployment
+  bound: cpu
+  load_share: 1.0
+  per_replica_rps: 890
+  target_util: 0.7
+  replicas_peak: 13
+  replicas_min: 5
+  latency_s: 0.03
+  in_flight: 240
+  cold_start_s: 8
+  scale_signal: queue_depth
+  gpu:
+    type: none
+    per_replica: 0
+    sharing: none
+- name: classifier
+  kind: InferenceService
+  bound: gpu
+  load_share: 1.0
+  per_replica_rps: 4777
+  target_util: 0.6
+  replicas_peak: 3
+  replicas_min: 1
+  latency_s: 0.035
+  in_flight: 280
+  cold_start_s: 30
+  scale_signal: queue_depth
+  gpu:
+    type: NVIDIA T4 (16 GB)
+    per_replica: 1
+    sharing: dedicated
+evidence:
+  from_s1:
+    X_gpu_img_s: 4776.80840459135
+    T_cold_s: 0.17020259995479137
+  from_s2:
+    queue_policy_p95_wait_s: 1
+    cpu_policy_p95_wait_s: 171
+cost:
+  gpu_hour_usd: 0.5
+  gpu_hours_per_day_min: 24
+  gpu_hours_per_day_peak: 36
+  usd_per_1k_requests: 0.00028
+failure_modes:
+- what: Burst arrives faster than new GPU pods can become Ready (lambda * T_cold = 8000 * 30 s)
+  detect: queue age p95 > 1 s or queue_depth / (ready_pods * X) > 2 s on the classifier queue
+  respond: scale on queue depth with the controller counting starting pods, keep replicas_min=1 plus 50% warm headroom before scheduled waves, and shed to the manual chute (parcel keeps moving unsorted) when queue age > SLO
+- what: Pod is Running but the model is not loaded yet (or CUDA OOM at batch 64), so it receives traffic and fails
+  detect: readiness probe /ready fails; 5xx rate and nvidia.com/gpu memory > 90% on a pod
+  respond: readinessProbe only returns 200 after weights are loaded and a warm-up batch has run; on OOM drop MAX_BATCH from 64 to 32 through config and restart the pod
+- what: New parcel packaging or camera change makes the model confidently wrong (drift)
+  detect: share of predictions with max-softmax < 0.5 rises above baseline by 2x for 10 min; chute mismatch reports from the scanner
+  respond: route low-confidence parcels to the manual lane, alert the ML owner, roll back to the previous model version in the InferenceService
+- what: Spot GPU node is preempted in the middle of the evening wave
+  detect: node termination notice event; classifier ready replicas < replicas needed
+  respond: keep the on-demand base of 1 GPU, PodDisruptionBudget, and let the queue absorb the gap while the autoscaler orders replacement pods

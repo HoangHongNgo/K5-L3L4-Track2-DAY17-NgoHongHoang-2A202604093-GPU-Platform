@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-preprocess
+spec:
+  replicas: 5
+  selector:
+    matchLabels: {app: parcel-preprocess}
+  template:
+    metadata:
+      labels: {app: parcel-preprocess}
+    spec:
+      containers:
+        - name: worker
+          image: registry.example.com/logix/parcel-preprocess:1.0.0
+          env:
+            - {name: WORKER_PROCESSES, value: "4"}
+          resources:
+            requests: {cpu: "4", memory: 2Gi}
+            limits: {cpu: "4", memory: 3Gi}
+          readinessProbe:
+            httpGet: {path: /ready, port: 8080}
+            periodSeconds: 3

@@ -1,0 +1,20 @@
+# Scale the GPU tier on queue backlog, not CPU: a GPU/IO-bound pod barely moves CPU while its queue grows
+# (S2: cpu policy p95 wait 171 s vs queue policy 1 s on the same trace).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parcel-classifier
+spec:
+  scaleTargetRef:
+    name: parcel-classifier
+  minReplicaCount: 1
+  maxReplicaCount: 6
+  pollingInterval: 5
+  cooldownPeriod: 120
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(classifier_queue_depth)
+        # one replica clears ~4777 img/s * 0.6 target util over a 1 s drain target
+        threshold: "2866"

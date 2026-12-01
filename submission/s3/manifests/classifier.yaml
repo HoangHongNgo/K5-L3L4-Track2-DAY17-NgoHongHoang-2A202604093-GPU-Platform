@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-classifier
+  labels: {app: parcel-classifier}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: parcel-classifier}
+  template:
+    metadata:
+      labels: {app: parcel-classifier}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: server
+          image: registry.example.com/logix/parcel-classifier:1.0.0
+          ports:
+            - containerPort: 8080
+          env:
+            - {name: MAX_BATCH, value: "64"}
+            - {name: BATCH_WAIT_MS, value: "20"}
+          resources:
+            requests: {cpu: "2", memory: 4Gi, nvidia.com/gpu: 1}
+            limits: {memory: 6Gi, nvidia.com/gpu: 1}
+          startupProbe:
+            httpGet: {path: /ready, port: 8080}
+            periodSeconds: 3
+            failureThreshold: 20
+          readinessProbe:
+            # returns 200 only after weights are loaded and one warm-up batch ran
+            httpGet: {path: /ready, port: 8080}
+            periodSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: parcel-classifier
+spec:
+  selector: {app: parcel-classifier}
+  ports:
+    - {port: 80, targetPort: 8080}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: parcel-classifier
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: parcel-classifier}
