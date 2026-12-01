@@ -4,8 +4,8 @@
 
 - Họ và tên: Ngô Hồng Hoàng
 - MSSV: 2A202604093
-- Lớp: _(điền)_
-- Link repo bài nộp: _(điền sau khi push)_
+- Lớp: L3-Track2
+- Link repo bài nộp: https://github.com/HoangHongNgo/K5-L3L4-Track2-DAY17-NgoHongHoang-2A202604093-GPU-Platform
 - Ngày học Day17 theo lịch lớp: _(điền)_
 - Môi trường: S1 và S2 đều chạy trên một laptop Windows 11 (12 logical core, Python 3.13.17) có GPU **NVIDIA GeForce GTX 1650 4 GiB**, driver 581.57, PyTorch 2.14.1+cu126.
 - Nguồn S1: **số đo GPU thật của máy này**, không dùng fixture (`results/env.json`, `valid: true`).
