@@ -2,7 +2,7 @@
 
 ## 1. Thông tin học viên
 
-- Họ và tên: _(điền)_
+- Họ và tên: Ngô Hồng Hoàng
 - MSSV: 2A202604093
 - Lớp: _(điền)_
 - Link repo bài nộp: _(điền sau khi push)_
